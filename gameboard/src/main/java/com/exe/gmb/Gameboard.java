@@ -12,7 +12,7 @@ import java.awt.event.MouseEvent; // Lets us listen for mouse clicks.
 import javax.swing.JPanel; // Describes each mouse click.
 
 public class Gameboard extends JPanel { // A Swing panel that draws and manages the board.
-
+    private boolean gameOver = false; // Prevents moves after the game ends.
     // Each value represents a piece and whether it has become a king.
     private enum Piece {
         RED,
@@ -31,6 +31,7 @@ public class Gameboard extends JPanel { // A Swing panel that draws and manages 
         }
     }
 
+    
     // An 8-by-8 array; null means the square has no piece.
     private final Piece[][] pieces = new Piece[8][8];
 
