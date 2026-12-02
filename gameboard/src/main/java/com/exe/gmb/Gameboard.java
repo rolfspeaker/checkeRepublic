@@ -27,6 +27,7 @@ import javax.swing.JLabel; // Provides the application window.
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
+import javax.swing.Timer;
 
 public class Gameboard extends JPanel {
 
@@ -108,7 +109,7 @@ public class Gameboard extends JPanel {
         cpu_emotes.put("smug", load_cpu_emote("CPU_smug"));
         cpu_emotes.put("angry", load_cpu_emote("CPU_angry"));
         cpu_emotes.put("lose", load_cpu_emote("CPU_lose"));
-        cpu_emotes.put("happy", load_cpu_emote("CPU_win"));
+        cpu_emotes.put("win", load_cpu_emote("CPU_win"));
     }
 
     private ImageIcon load_cpu_emote(String name) {
@@ -164,10 +165,11 @@ public class Gameboard extends JPanel {
         JLabel text_label = new JLabel("""
             <html>
             <h2>CHECKEREPUBLIC</h2>
-            YOU are RED.<br>CPU is BLACK.<br><br>
-            May the best side win.
+            YOU are RED.<br>
+            CPU is BLACK.<br><br>
+            May thy piece chip and shatter.
             </html>
-        """);
+            """);
 
         text_label.setAlignmentX(Component.CENTER_ALIGNMENT);
         right_panel.add(text_label);
@@ -183,6 +185,11 @@ public class Gameboard extends JPanel {
 
         return right_panel;
     }
+
+    private void destroy_piece(int doomed_row, int doomed_col) {
+        pieces[doomed_row][doomed_col] = null;
+    }
+
     // Places pieces only on dark squares in the given row
     private void place_pieces_on_dark_squares(int row, Piece piece) {
     // Check each column in the row
@@ -193,6 +200,10 @@ public class Gameboard extends JPanel {
             pieces[row][col] = piece;
         }
     }
+
+    // FOR FUTURE REFERENCE:, on row 0, the condition is true for columns 1, 3, 5, and 7
+    // On row 1, it’s true for columns 0, 2, 4, and 6
+    // Ergo, the alternating pattern creates the piece placement
 }
 
     // Draws the board, the selected square, and all pieces
@@ -335,7 +346,7 @@ public class Gameboard extends JPanel {
         }
 
         Piece moving_piece = pieces[selected_row][selected_col];
-        int row_distance = to_row - selected_row;
+        int row_distance = to_row - selected_row; // Returns how many rows the destination is away from the current piece
         boolean is_capture = Math.abs(row_distance) == 2;
 
         // Move the piece and empty its old square
@@ -364,6 +375,20 @@ public class Gameboard extends JPanel {
         // Update the selection to the piece's new location
         selected_row = to_row;
         selected_col = to_col;
+        
+        // Check how many pieces the CPU has left after a capture
+        final HashMap<String, Integer> remaining_pieces = audit_board();
+
+        int red_count = remaining_pieces.get("red");
+        int black_count = remaining_pieces.get("black");
+
+        if (red_count > black_count && red_count - black_count >= 2) {
+            set_cpu_emote("angry");
+        } else if (red_count < black_count && black_count - red_count >= 2) {
+            set_cpu_emote("smug");
+        } else {
+            set_cpu_emote("neutral");
+        }
 
         // Continue jumping if another capture is available from this square
         if (is_capture && has_capture_from(to_row, to_col)) {
@@ -373,6 +398,30 @@ public class Gameboard extends JPanel {
         }
 
         repaint();
+    }
+
+    private HashMap<String, Integer> audit_board() {
+        int red_count = 0;
+        int black_count = 0;
+
+        for (int row = 0; row < 8; row++) {
+            for (int col = 0; col < 8; col++) {
+                Piece piece = pieces[row][col];
+                if (piece != null) {
+                    if (piece.is_red()) {
+                        red_count++;
+                    } else {
+                        black_count++;
+                    }
+                }
+            }
+        }
+
+        final HashMap<String, Integer> counts = new HashMap<>(); // Initialize a dictionary to store the counts of red and black pieces
+        counts.put("red", red_count); // Store the count of remaining red pieces in the dictionary with the key "red"
+
+        counts.put("black", black_count); // Vice versa
+        return counts;
     }
 
     // Chooses and performs one random legal move for the CPU
@@ -387,7 +436,8 @@ public class Gameboard extends JPanel {
 
         // If the CPU has no moves, Red wins
         if (moves.isEmpty()) {
-            show_game_over("Red wins! The CPU has no legal moves");
+            show_game_over(
+                false, "Red wins! The CPU has no legal moves");
             return;
         }
 
@@ -398,17 +448,25 @@ public class Gameboard extends JPanel {
         // Use the same move method as the human player
         selected_row = move.from_row();
         selected_col = move.from_col();
-        move_selected_piece(move.to_row(), move.to_col());
+        repaint();
 
-        // Let the CPU continue if it has another jump
-        if (!game_over && turn == cpu_side && must_continue_jump) {
-            SwingUtilities.invokeLater(this::make_cpu_move);
-        }
+        // Wait, move, then check whether the CPU must continue jumping
+        Timer cpu_move_timer = new Timer(1000, event -> {
+            move_selected_piece(move.to_row(), move.to_col());
+
+            if (!game_over && turn == cpu_side && must_continue_jump) {
+                make_cpu_move();
+            }
+        });
+
+        cpu_move_timer.setRepeats(false);
+        cpu_move_timer.start();
     }
 
     // Shows a win dialog with Play Again and Quit choices
-    private void show_game_over(String message) {
+    private void show_game_over(boolean cpu_win, String message) {
         game_over = true;
+        set_cpu_emote(cpu_win ? "win" : "lose");
 
         Object[] options = {"Play Again", "Quit"};
         int choice = JOptionPane.showOptionDialog(
@@ -457,13 +515,9 @@ public class Gameboard extends JPanel {
 
         // The side with pieces remaining wins
         String winner = red_count == 0 ? "CPU" : "PLAYER"; 
+        boolean cpu_win = winner.equals("CPU");
 
-        if (winner.equals("CPU")) {
-            set_cpu_emote("win");
-        } else {
-            set_cpu_emote("lose");
-        }
-        show_game_over(winner + " wins!");
+        show_game_over(cpu_win, String.format("%s wins!", winner));
         
         return true;
     }
@@ -642,6 +696,17 @@ public class Gameboard extends JPanel {
 
         // Switch between the human player and the CPU
         turn = turn == human_side ? cpu_side : human_side;
+
+        // Check whether the next player has any legal moves
+        List<Move> next_moves = get_legal_moves(turn);
+        if (next_moves.isEmpty()) {
+            if (turn == human_side) {
+                show_game_over(true, "CPU wins! Red has no legal moves");
+            } else {
+                show_game_over(false, "Red wins! The CPU has no legal moves");
+            }
+            return;
+        }
 
         // Queue the CPU's move after the current click finishes processing
         if (!game_over && turn == cpu_side) {
