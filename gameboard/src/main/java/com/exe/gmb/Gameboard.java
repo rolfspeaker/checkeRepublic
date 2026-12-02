@@ -1,355 +1,632 @@
-package com.exe.gmb; // This package must match the folder: com/exe/gmb.
+package com.exe.gmb; // Must match the folder path: com/exe/gmb
 
-import java.awt.BasicStroke; // Gives this class a drawable area inside the window.
-import java.awt.Color; // Controls the thickness of the selection outline.
-import java.awt.Dimension; // Represents square and piece colors.
-import java.awt.Graphics; // Sets the board panel's preferred size.
-import java.awt.Graphics2D; // Provides drawing operations.
-import java.awt.RenderingHints; // Provides advanced drawing operations.
-import java.awt.event.MouseAdapter; // Turns on smoother edges for circles.
-import java.awt.event.MouseEvent; // Lets us listen for mouse clicks.
+import java.awt.BasicStroke; // Sets the thickness of outlines
+import java.awt.Color; // Provides colors for squares and pieces
+import java.awt.Component; // Sets the board panel's preferred size
+import java.awt.Dimension; // Provides basic drawing methods
+import java.awt.Graphics; // Provides advanced drawing methods
+import java.awt.Graphics2D; // Smooths the edges of circles
+import java.awt.RenderingHints; // Lets Quit close the game window
+import java.awt.Window; // Lets the panel listen for clicks
+import java.awt.event.MouseAdapter; // Describes a mouse click
+import java.awt.event.MouseEvent; // Creates a resizable list of moves
+import java.awt.image.BufferedImage; // Describes a list of moves
+import java.io.IOException; // Chooses a random CPU move
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ThreadLocalRandom;
 
-import javax.swing.JPanel; // Describes each mouse click.
+import javax.imageio.ImageIO;
+import javax.swing.Box; // Shows the winner and replay choices
+import javax.swing.BoxLayout; // Makes the gameboard a drawable panel
+import javax.swing.ImageIcon; // Schedules CPU moves on Swing's UI thread
+import javax.swing.JLabel; // Provides the application window.
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.SwingUtilities;
 
-public class Gameboard extends JPanel { // A Swing panel that draws and manages the board.
-    private boolean gameOver = false; // Prevents moves after the game ends.
-    // Each value represents a piece and whether it has become a king.
+public class Gameboard extends JPanel {
+
+    // These are the two sides in the game
+    private static final Piece human_side = Piece.RED;
+    private static final Piece cpu_side = Piece.BLACK;
+
+    // Each value represents a piece and whether it has become a king
     private enum Piece {
         RED,
         RED_KING,
-        BLACK,
-        BLACK_KING;
+        PLAYER,
 
-        // Returns true for either kind of red piece.
-        boolean isRed() {
+        BLACK,
+        BLACK_KING,
+        CPU;
+
+        // Returns true for either kind of red piece
+        boolean is_red() {
             return this == RED || this == RED_KING;
         }
 
-        // Returns true for either kind of king.
-        boolean isKing() {
+        // Returns true for either kind of king
+        boolean is_king() {
             return this == RED_KING || this == BLACK_KING;
         }
+
     }
 
-    
-    // An 8-by-8 array; null means the square has no piece.
+  
+    // Stores the starting and destination squares for one move
+    private record Move(int from_row, int from_col, int to_row, int to_col) {}
+
+    // An 8-by-8 array where null means that square is empty
     private final Piece[][] pieces = new Piece[8][8];
 
-    // Black moves first. This field stores a color, not an individual piece.
-    private Piece turn = Piece.BLACK;
+    // Red is the human player, so Red moves first
+    private Piece turn = human_side;
 
-    // These coordinates identify the currently selected piece.
-    private int selectedRow = -1;
-    private int selectedCol = -1;
+    // Tracks the selected piece; -1 means nothing is selected
+    private int selected_row = -1;
+    private int selected_col = -1;
 
-    // True while a piece must keep jumping after a capture.
-    private boolean mustContinueJump = false;
+    // True when a piece must continue a chain of jumps
+    private boolean must_continue_jump = false;
 
-    // Creates the board and puts pieces in their starting positions.
+    // True after the game has ended
+    private boolean game_over = false;
+
+    // Creates the board, sets its size, places pieces, and listens for clicks
     public Gameboard() {
+
         setPreferredSize(new Dimension(640, 640));
 
-        // Place black pieces in the top three rows.
+        // Place black pieces on dark squares in the top three rows
         for (int row = 0; row < 3; row++) {
-            placePiecesOnDarkSquares(row, Piece.BLACK);
+            place_pieces_on_dark_squares(row, Piece.BLACK);
         }
 
-        // Place red pieces in the bottom three rows.
+        // Place red pieces on dark squares in the bottom three rows
         for (int row = 5; row < 8; row++) {
-            placePiecesOnDarkSquares(row, Piece.RED);
+            place_pieces_on_dark_squares(row, Piece.RED);
         }
 
-        // When the player clicks, convert the mouse position into a board move.
+        // A click selects a piece or attempts to move the selected piece
         addMouseListener(new MouseAdapter() {
             @Override
             public void mousePressed(MouseEvent event) {
-                handleClick(event.getX(), event.getY());
+                handle_click(event.getX(), event.getY());
             }
         });
     }
 
-    // Puts pieces only on dark squares in one row.
-    private void placePiecesOnDarkSquares(int row, Piece piece) {
-        for (int col = 0; col < 8; col++) {
-            if ((row + col) % 2 == 1) {
-                pieces[row][col] = piece;
-            }
+    private final Map<String, ImageIcon> cpu_emotes = new HashMap<>();
+    private JLabel cpu_label;
+
+    private void load_cpu_emotes() {
+        cpu_emotes.put("neutral", load_cpu_emote("CPU_neutral"));
+        cpu_emotes.put("smug", load_cpu_emote("CPU_smug"));
+        cpu_emotes.put("angry", load_cpu_emote("CPU_angry"));
+        cpu_emotes.put("lose", load_cpu_emote("CPU_lose"));
+        cpu_emotes.put("happy", load_cpu_emote("CPU_win"));
+    }
+
+    private ImageIcon load_cpu_emote(String name) {
+        URL url = Gameboard.class.getResource("/images/" + name + ".png");
+
+        if (url == null) {
+            throw new IllegalStateException("Missing mascot image: " + name);
+        }
+
+        try {
+            BufferedImage original = ImageIO.read(url);
+
+            return new ImageIcon(original) {
+                @Override
+                public int getIconWidth() {
+                    return 415;
+                }
+
+                @Override
+                public int getIconHeight() {
+                    return 675;
+                }
+
+                @Override
+                public void paintIcon(Component component, Graphics graphics, int x, int y) {
+                    Graphics2D graphics_2d = (Graphics2D) graphics.create();
+                    graphics_2d.setRenderingHint(
+                        RenderingHints.KEY_INTERPOLATION,
+                        RenderingHints.VALUE_INTERPOLATION_BICUBIC
+                    );
+                    graphics_2d.drawImage(original, x, y, 415, 675, component);
+                    graphics_2d.dispose();
+                }
+            };
+        } catch (IOException error) {
+            throw new RuntimeException("Could not load the CPU mascot image: " + name, error);
         }
     }
 
-    // Paints the board, selection outline, and pieces.
+    private void set_cpu_emote(String emote) {
+        cpu_label.setIcon(cpu_emotes.get(emote));
+        cpu_label.repaint();
+    }
+
+    public final JPanel create_whitespace() {
+        JPanel right_panel = new JPanel();
+        
+        right_panel.setLayout(new BoxLayout(right_panel, BoxLayout.Y_AXIS));
+        right_panel.setPreferredSize(new Dimension(650, 700));
+
+        //right_panel.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 40));
+
+        JLabel text_label = new JLabel("""
+            <html>
+            <h2>CHECKEREPUBLIC</h2>
+            YOU are RED.<br>CPU is BLACK.<br><br>
+            May the best side win.
+            </html>
+        """);
+
+        text_label.setAlignmentX(Component.CENTER_ALIGNMENT);
+        right_panel.add(text_label);
+
+        right_panel.add(Box.createVerticalGlue());
+        load_cpu_emotes();
+
+        cpu_label = new JLabel();
+        cpu_label.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+        right_panel.add(cpu_label);
+        set_cpu_emote("neutral"); 
+
+        return right_panel;
+    }
+    // Places pieces only on dark squares in the given row
+    private void place_pieces_on_dark_squares(int row, Piece piece) {
+    // Check each column in the row
+    for (int col = 0; col < 8; col++) {
+        // Dark squares alternate, and this condition selects them
+        if ((row + col) % 2 == 1) {
+            // Store the piece at this row and column
+            pieces[row][col] = piece;
+        }
+    }
+}
+
+    // Draws the board, the selected square, and all pieces
     @Override
     protected void paintComponent(Graphics graphics) {
         super.paintComponent(graphics);
 
-        // Use a separate graphics copy so our drawing settings don't affect Swing.
+        // Use a separate graphics copy so drawing settings stay local
         Graphics2D g = (Graphics2D) graphics.create();
         g.setRenderingHint(
                 RenderingHints.KEY_ANTIALIASING,
                 RenderingHints.VALUE_ANTIALIAS_ON
         );
 
-        // Calculate square size and center the board in the panel.
-        int squareSize = Math.min(getWidth(), getHeight()) / 8;
-        int boardSize = squareSize * 8;
-        int left = (getWidth() - boardSize) / 2;
-        int top = (getHeight() - boardSize) / 2;
+        // Calculate square size and center the board in the panel
+        int square_size = Math.min(getWidth(), getHeight()) / 8;
+        int board_size = square_size * 8;
+        int left = (getWidth() - board_size) / 2;
+        int top = (getHeight() - board_size) / 2;
 
-        Color lightSquare = new Color(240, 217, 181);
-        Color darkSquare = new Color(110, 75, 50);
+        Color light_square = new Color(240, 217, 181);
+        Color dark_square = new Color(110, 75, 50);
 
-        // Draw all 64 squares.
+        // Draw all 64 squares and any piece on each square
         for (int row = 0; row < 8; row++) {
             for (int col = 0; col < 8; col++) {
-                int x = left + col * squareSize;
-                int y = top + row * squareSize;
+                int x = left + col * square_size;
+                int y = top + row * square_size;
 
-                // Alternate light and dark squares like a checkerboard.
-                g.setColor((row + col) % 2 == 0 ? lightSquare : darkSquare);
-                g.fillRect(x, y, squareSize, squareSize);
+                // Alternate light and dark squares
+                g.setColor((row + col) % 2 == 0 ? light_square : dark_square);
+                g.fillRect(x, y, square_size, square_size);
 
-                // Outline the selected piece's square in blue.
-                if (row == selectedRow && col == selectedCol) {
+                // Outline the selected piece's square in blue
+                if (row == selected_row && col == selected_col) {
                     g.setColor(new Color(50, 150, 255));
                     g.setStroke(new BasicStroke(4));
                     g.drawRect(
                             x + 2,
                             y + 2,
-                            squareSize - 4,
-                            squareSize - 4
+                            square_size - 4,
+                            square_size - 4
                     );
                 }
 
-                // Draw a piece if this square contains one.
+                // Draw a piece if this square contains one
                 Piece piece = pieces[row][col];
                 if (piece != null) {
-                    int padding = squareSize / 8;
-                    int pieceSize = squareSize - 2 * padding;
+                    int padding = square_size / 8;
+                    int piece_size = square_size - 2 * padding;
 
-                    // Red pieces are red; black pieces are nearly black.
-                    g.setColor(piece.isRed()
+                    // Red pieces are red; black pieces are nearly black
+                    g.setColor(piece.is_red()
                             ? new Color(190, 45, 45)
                             : new Color(35, 35, 35));
-                    g.fillOval(x + padding, y + padding, pieceSize, pieceSize);
+                    g.fillOval(x + padding, y + padding, piece_size, piece_size);
 
-                    // Put a gold ring on kings so they look different.
-                    if (piece.isKing()) {
+                    // A gold ring marks a king
+                    if (piece.is_king()) {
                         g.setColor(new Color(255, 215, 0));
                         g.setStroke(new BasicStroke(4));
                         g.drawOval(
                                 x + padding + 8,
                                 y + padding + 8,
-                                pieceSize - 16,
-                                pieceSize - 16
+                                piece_size - 16,
+                                piece_size - 16
                         );
                     }
                 }
             }
         }
 
-        // Release the graphics copy after drawing is complete.
+        // Release the graphics copy after drawing is complete
         g.dispose();
     }
 
-    // Converts the clicked pixel location into a board square and handles it.
-    private void handleClick(int x, int y) {
-        int squareSize = Math.min(getWidth(), getHeight()) / 8;
-        if (squareSize == 0) {
+    // Converts a mouse click into a board square and handles it
+    private void handle_click(int x, int y) {
+        // Ignore clicks after the game ends or while the CPU is moving
+        if (game_over || turn != human_side) {
             return;
         }
 
-        int boardSize = squareSize * 8;
-        int left = (getWidth() - boardSize) / 2;
-        int top = (getHeight() - boardSize) / 2;
+        int square_size = Math.min(getWidth(), getHeight()) / 8;
+        if (square_size == 0) {
+            return;
+        }
 
-        // Ignore clicks outside the board.
+        int board_size = square_size * 8;
+        int left = (getWidth() - board_size) / 2;
+        int top = (getHeight() - board_size) / 2;
+
+        // Ignore clicks outside the board
         if (x < left || y < top
-                || x >= left + boardSize || y >= top + boardSize) {
+                || x >= left + board_size || y >= top + board_size) {
             return;
         }
 
-        // Convert from pixels to row and column numbers.
-        int row = (y - top) / squareSize;
-        int col = (x - left) / squareSize;
-        Piece clickedPiece = pieces[row][col];
+        // Convert the click's pixel position into a row and column
+        int row = (y - top) / square_size;
+        int col = (x - left) / square_size;
+        Piece clicked_piece = pieces[row][col];
 
-        // Clicking the selected piece again cancels selection, unless
-        // the rules require continuing a multi-jump.
-        if (row == selectedRow && col == selectedCol && !mustContinueJump) {
-            clearSelection();
+        // Clicking the selected piece again cancels selection unless a jump chain must continue
+        if (row == selected_row && col == selected_col
+                && !must_continue_jump) {
+            clear_selection();
             return;
         }
 
-        // Clicking one of the current player's pieces selects it.
-        if (clickedPiece != null && belongsToTurn(clickedPiece)) {
-            // During a multi-jump, the player must continue with that same piece.
-            if (mustContinueJump
-                    && (row != selectedRow || col != selectedCol)) {
+        // Clicking a red piece selects it
+        if (clicked_piece != null && belongs_to_turn(clicked_piece)) {
+            // A chained jump must continue with the same piece
+            if (must_continue_jump
+                    && (row != selected_row || col != selected_col)) {
                 return;
             }
 
-            selectedRow = row;
-            selectedCol = col;
+            selected_row = row;
+            selected_col = col;
             repaint();
             return;
         }
 
-        // If a piece is selected, clicking another square tries to move it there.
-        if (selectedRow != -1) {
-            moveSelectedPiece(row, col);
+        // If a piece is selected, try moving it to the clicked square
+        if (selected_row != -1) {
+            move_selected_piece(row, col);
         }
     }
 
-    // Checks whether a piece is the same color as the player whose turn it is.
-    private boolean belongsToTurn(Piece piece) {
-        return piece.isRed() == turn.isRed();
+    // Checks whether a piece belongs to the side whose turn it is
+    private boolean belongs_to_turn(Piece piece) {
+        return piece.is_red() == turn.is_red();
     }
 
-    // Validates and performs a move from the selected square to the clicked square.
-    private void moveSelectedPiece(int toRow, int toCol) {
-        if (!isLegalMove(selectedRow, selectedCol, toRow, toCol)) {
+    // Validates and performs a move, including captures and king promotion
+    private void move_selected_piece(int to_row, int to_col) {
+        if (!is_legal_move(selected_row, selected_col, to_row, to_col)) {
             return;
         }
 
-        Piece movingPiece = pieces[selectedRow][selectedCol];
-        int rowDistance = toRow - selectedRow;
-        boolean isCapture = Math.abs(rowDistance) == 2;
+        Piece moving_piece = pieces[selected_row][selected_col];
+        int row_distance = to_row - selected_row;
+        boolean is_capture = Math.abs(row_distance) == 2;
 
-        // Move the piece to its destination and clear its old square.
-        pieces[toRow][toCol] = movingPiece;
-        pieces[selectedRow][selectedCol] = null;
+        // Move the piece and empty its old square
+        pieces[to_row][to_col] = moving_piece;
+        pieces[selected_row][selected_col] = null;
 
-        // For a jump, remove the opponent's piece between the two squares.
-        if (isCapture) {
-            int capturedRow = (selectedRow + toRow) / 2;
-            int capturedCol = (selectedCol + toCol) / 2;
-            pieces[capturedRow][capturedCol] = null;
+        // A jump removes the opponent's piece between the two squares
+        if (is_capture) {
+            int captured_row = (selected_row + to_row) / 2;
+            int captured_col = (selected_col + to_col) / 2;
+            pieces[captured_row][captured_col] = null;
+
+            // Check whether that was the opponent's last piece
+            if (check_for_winner()) {
+                return;
+            }
         }
 
-        // Promote red pieces that reach the top, and black pieces that reach bottom.
-        if (movingPiece == Piece.RED && toRow == 0) {
-            pieces[toRow][toCol] = Piece.RED_KING;
-        } else if (movingPiece == Piece.BLACK && toRow == 7) {
-            pieces[toRow][toCol] = Piece.BLACK_KING;
+        // Promote a piece when it reaches the far edge
+        if (moving_piece == Piece.RED && to_row == 0) {
+            pieces[to_row][to_col] = Piece.RED_KING;
+        } else if (moving_piece == Piece.BLACK && to_row == 7) {
+            pieces[to_row][to_col] = Piece.BLACK_KING;
         }
 
-        // Update the selection to the piece's new location.
-        selectedRow = toRow;
-        selectedCol = toCol;
+        // Update the selection to the piece's new location
+        selected_row = to_row;
+        selected_col = to_col;
 
-        // If another jump is available, the same piece must keep moving.
-        if (isCapture && hasCaptureFrom(toRow, toCol)) {
-            mustContinueJump = true;
+        // Continue jumping if another capture is available from this square
+        if (is_capture && has_capture_from(to_row, to_col)) {
+            must_continue_jump = true;
         } else {
-            finishTurn();
+            finish_turn();
         }
 
         repaint();
     }
 
-    // Returns true only when the requested move follows the movement rules.
-    private boolean isLegalMove(int fromRow, int fromCol, int toRow, int toCol) {
-        // A piece can only land on an empty square.
-        if (pieces[toRow][toCol] != null) {
+    // Chooses and performs one random legal move for the CPU
+    private void make_cpu_move() {
+        // Do nothing if the game ended or it is not the CPU's turn
+        if (game_over || turn != cpu_side) {
+            return;
+        }
+
+        // Get all legal moves the CPU can make
+        List<Move> moves = get_legal_moves(cpu_side);
+
+        // If the CPU has no moves, Red wins
+        if (moves.isEmpty()) {
+            show_game_over("Red wins! The CPU has no legal moves");
+            return;
+        }
+
+        // Pick one move at random from the legal move list
+        int random_index = ThreadLocalRandom.current().nextInt(moves.size());
+        Move move = moves.get(random_index);
+
+        // Use the same move method as the human player
+        selected_row = move.from_row();
+        selected_col = move.from_col();
+        move_selected_piece(move.to_row(), move.to_col());
+
+        // Let the CPU continue if it has another jump
+        if (!game_over && turn == cpu_side && must_continue_jump) {
+            SwingUtilities.invokeLater(this::make_cpu_move);
+        }
+    }
+
+    // Shows a win dialog with Play Again and Quit choices
+    private void show_game_over(String message) {
+        game_over = true;
+
+        Object[] options = {"Play Again", "Quit"};
+        int choice = JOptionPane.showOptionDialog(
+                this,
+                message,
+                "Game Over",
+                JOptionPane.DEFAULT_OPTION,
+                JOptionPane.INFORMATION_MESSAGE,
+                null,
+                options,
+                options[0]
+        );
+
+        if (choice == 0) {
+            reset_board();
+        } else {
+            Window window = SwingUtilities.getWindowAncestor(this);
+            if (window != null) {
+                window.dispose();
+            }
+        }
+    }
+
+    // Counts pieces and shows the winner when a side runs out
+    private boolean check_for_winner() {
+        int red_count = 0;
+        int black_count = 0;
+
+        // Count the red and black pieces still on the board
+        for (Piece[] row : pieces) {
+            for (Piece piece : row) {
+                if (piece != null) {
+                    if (piece.is_red()) {
+                        red_count++;
+                    } else {
+                        black_count++;
+                    }
+                }
+            }
+        }
+
+        // Keep playing if both sides still have pieces
+        if (red_count > 0 && black_count > 0) {
             return false;
         }
 
-        int rowDistance = toRow - fromRow;
-        int colDistance = toCol - fromCol;
+        // The side with pieces remaining wins
+        String winner = red_count == 0 ? "CPU" : "PLAYER"; 
 
-        // Checkers pieces move diagonally.
-        if (Math.abs(rowDistance) != Math.abs(colDistance)) {
+        if (winner.equals("CPU")) {
+            set_cpu_emote("win");
+        } else {
+            set_cpu_emote("lose");
+        }
+        show_game_over(winner + " wins!");
+        
+        return true;
+    }
+
+    // Restores the starting board and state when Play Again is chosen
+    private void reset_board() {
+        // Clear every square so no old pieces remain
+        set_cpu_emote("neutral");
+
+        for (int row = 0; row < 8; row++) {
+            for (int col = 0; col < 8; col++) {
+                pieces[row][col] = null;
+            }
+        }
+
+        // Put black pieces back on the top three rows
+        for (int row = 0; row < 3; row++) {
+            place_pieces_on_dark_squares(row, Piece.BLACK);
+        }
+
+        // Put red pieces back on the bottom three rows
+        for (int row = 5; row < 8; row++) {
+            place_pieces_on_dark_squares(row, Piece.RED);
+        }
+
+        // Reset the game so Red, the human player, goes first again
+        turn = human_side;
+        selected_row = -1;
+        selected_col = -1;
+        must_continue_jump = false;
+        game_over = false;
+
+        repaint();
+    }
+
+    // Collects every legal move available to the given side
+    private List<Move> get_legal_moves(Piece side) {
+        List<Move> moves = new ArrayList<>();
+
+        // Check every square for one of this side's pieces
+        for (int from_row = 0; from_row < 8; from_row++) {
+            for (int from_col = 0; from_col < 8; from_col++) {
+                Piece piece = pieces[from_row][from_col];
+
+                // Skip empty squares and the other side's pieces
+                if (piece == null || piece.is_red() != side.is_red()) {
+                    continue;
+                }
+
+                // During a jump chain, only its piece may move
+                if (must_continue_jump
+                        && (from_row != selected_row || from_col != selected_col)) {
+                    continue;
+                }
+
+                // Try every destination; is_legal_move filters invalid ones
+                for (int to_row = 0; to_row < 8; to_row++) {
+                    for (int to_col = 0; to_col < 8; to_col++) {
+                        if (is_legal_move(from_row, from_col, to_row, to_col)) {
+                            moves.add(new Move(
+                                    from_row, from_col, to_row, to_col
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+
+        return moves;
+    }
+
+    // Returns true if a move follows the movement rules
+    private boolean is_legal_move(
+            int from_row, int from_col, int to_row, int to_col) {
+
+        // A piece cannot land on an occupied square
+        if (pieces[to_row][to_col] != null) {
             return false;
         }
 
-        Piece piece = pieces[fromRow][fromCol];
+        int row_distance = to_row - from_row;
+        int col_distance = to_col - from_col;
 
-        // Regular pieces move toward the opposite end; kings move either way.
-        if (!piece.isKing()) {
-            int forwardDirection = piece.isRed() ? -1 : 1;
-            if (Integer.signum(rowDistance) != forwardDirection) {
+        // Checkers pieces move diagonally
+        if (Math.abs(row_distance) != Math.abs(col_distance)) {
+            return false;
+        }
+
+        Piece piece = pieces[from_row][from_col];
+        if (piece == null) {
+            return false;
+        }
+
+        // Regular pieces move forward; kings may move either way
+        if (!piece.is_king()) {
+            int forward_direction = piece.is_red() ? -1 : 1;
+            if (Integer.signum(row_distance) != forward_direction) {
                 return false;
             }
         }
 
-        // A one-square diagonal move is allowed only if no capture is available.
-        if (Math.abs(rowDistance) == 1) {
-        // Allow a normal move unless this piece must continue a capture chain.
-        return !mustContinueJump;
-}
-
-        // A capture jumps exactly two squares diagonally.
-        if (Math.abs(rowDistance) == 2) {
-            int middleRow = (fromRow + toRow) / 2;
-            int middleCol = (fromCol + toCol) / 2;
-            Piece middlePiece = pieces[middleRow][middleCol];
-
-            // The jumped square must contain an opponent's piece.
-            return middlePiece != null
-                    && middlePiece.isRed() != piece.isRed();
+        // Allow a normal move unless this piece must continue a capture chain
+        if (Math.abs(row_distance) == 1) {
+            return !must_continue_jump;
         }
 
-        // Moves longer than a jump are not allowed.
+        // A capture jumps exactly two squares diagonally
+        if (Math.abs(row_distance) == 2) {
+            int middle_row = (from_row + to_row) / 2;
+            int middle_col = (from_col + to_col) / 2;
+            Piece middle_piece = pieces[middle_row][middle_col];
+
+            // The jumped square must contain an opponent's piece
+            return middle_piece != null
+                    && middle_piece.is_red() != piece.is_red();
+        }
+
+        // No other move distance is allowed
         return false;
     }
 
-    // Checks whether the player has any capture available anywhere on the board.
-    private boolean hasAnyCapture(Piece side) {
-        for (int row = 0; row < 8; row++) {
-            for (int col = 0; col < 8; col++) {
-                Piece piece = pieces[row][col];
-
-                if (piece != null && piece.isRed() == side.isRed()
-                        && hasCaptureFrom(row, col)) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    // Checks whether the piece at a square can jump an opponent's piece.
-    private boolean hasCaptureFrom(int row, int col) {
+    // Checks whether this piece can jump an opponent's piece
+    private boolean has_capture_from(int row, int col) {
         Piece piece = pieces[row][col];
         if (piece == null) {
             return false;
         }
 
-        // These four pairs represent the diagonal directions.
+        // These pairs represent the four diagonal directions
         int[][] directions = {
                 {-1, -1}, {-1, 1},
                 {1, -1}, {1, 1}
         };
 
         for (int[] direction : directions) {
-            int rowStep = direction[0];
-            int colStep = direction[1];
+            int row_step = direction[0];
+            int col_step = direction[1];
 
-            // Regular pieces may only capture forward; kings may capture either way.
-            if (!piece.isKing()) {
-                int forwardDirection = piece.isRed() ? -1 : 1;
-                if (rowStep != forwardDirection) {
+            // Regular pieces capture forward; kings may capture either way
+            if (!piece.is_king()) {
+                int forward_direction = piece.is_red() ? -1 : 1;
+                if (row_step != forward_direction) {
                     continue;
                 }
             }
 
-            int middleRow = row + rowStep;
-            int middleCol = col + colStep;
-            int landingRow = row + 2 * rowStep;
-            int landingCol = col + 2 * colStep;
+            int middle_row = row + row_step;
+            int middle_col = col + col_step;
+            int landing_row = row + 2 * row_step;
+            int landing_col = col + 2 * col_step;
 
-            // Make sure the jump's middle and landing squares are on the board.
-            if (landingRow < 0 || landingRow >= 8
-                    || landingCol < 0 || landingCol >= 8) {
+            // Ignore jumps that would land outside the board
+            if (landing_row < 0 || landing_row >= 8
+                    || landing_col < 0 || landing_col >= 8) {
                 continue;
             }
 
-            Piece middlePiece = pieces[middleRow][middleCol];
+            Piece middle_piece = pieces[middle_row][middle_col];
 
-            // A capture needs an opponent in the middle and an empty landing square.
-            if (middlePiece != null
-                    && middlePiece.isRed() != piece.isRed()
-                    && pieces[landingRow][landingCol] == null) {
+            // A jump needs an opponent in the middle and an empty landing square
+            if (middle_piece != null
+                    && middle_piece.is_red() != piece.is_red()
+                    && pieces[landing_row][landing_col] == null) {
                 return true;
             }
         }
@@ -357,20 +634,25 @@ public class Gameboard extends JPanel { // A Swing panel that draws and manages 
         return false;
     }
 
-    // Clears selection and hands the turn to the other color.
-    private void finishTurn() {
-        mustContinueJump = false;
-        selectedRow = -1;
-        selectedCol = -1;
+    // Ends the turn and starts the CPU move when Black is up
+    private void finish_turn() {
+        must_continue_jump = false;
+        selected_row = -1;
+        selected_col = -1;
 
-        // Switch between the red and black sides.
-        turn = turn.isRed() ? Piece.BLACK : Piece.RED;
+        // Switch between the human player and the CPU
+        turn = turn == human_side ? cpu_side : human_side;
+
+        // Queue the CPU's move after the current click finishes processing
+        if (!game_over && turn == cpu_side) {
+            SwingUtilities.invokeLater(this::make_cpu_move);
+        }
     }
 
-    // Clears selection without changing whose turn it is.
-    private void clearSelection() {
-        selectedRow = -1;
-        selectedCol = -1;
+    // Clears the selection without changing whose turn it is
+    private void clear_selection() {
+        selected_row = -1;
+        selected_col = -1;
         repaint();
     }
 }
