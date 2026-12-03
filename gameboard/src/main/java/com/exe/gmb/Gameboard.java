@@ -97,7 +97,6 @@ public class Gameboard extends JPanel {
 
     // Pathway to settings.dat 
     private static final String SETTINGS_FILE = "gameboard/src/main/resources/configuration.dat";
-
     private static boolean wipe_history = false;
     private static int cpu_speed = -1; // Controls how quickly the CPU makes its move (in miliseconds)
     private static int cpu_difficulty = -1; // Controls the aggressiveness of the CPU
@@ -223,8 +222,6 @@ public class Gameboard extends JPanel {
     }
 
     public final JPanel create_whitespace() {
-
-        
 
         JPanel right_panel = new JPanel();
         
@@ -495,7 +492,7 @@ public class Gameboard extends JPanel {
             return;
         }
 
-        int square_size = Math.min(getWidth(), getHeight()) / 8;
+        int square_size = Math.min(getWidth(), getHeight()) / 8; 
         if (square_size == 0) {
             return;
         }
