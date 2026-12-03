@@ -1,49 +1,61 @@
 package com.exe.gmb; // Must match the folder path: com/exe/gmb
 
 import java.awt.BasicStroke; // Sets the thickness of outlines
-import java.awt.Color; // Provides colors for squares and pieces
-import java.awt.Component; // Sets the board panel's preferred size
-import java.awt.Dimension; // Provides basic drawing methods
-import java.awt.Graphics; // Provides advanced drawing methods
-import java.awt.Graphics2D; // Smooths the edges of circles
-import java.awt.RenderingHints; // Lets Quit close the game window
-import java.awt.Window; // Lets the panel listen for clicks
-import java.awt.event.MouseAdapter; // Describes a mouse click
-import java.awt.event.MouseEvent; // Creates a resizable list of moves
-import java.awt.image.BufferedImage; // Describes a list of moves
-import java.io.IOException; // Chooses a random CPU move
+import java.awt.BorderLayout; // Provides colors for squares and pieces
+import java.awt.Color; // Sets the board panel's preferred size
+import java.awt.Component; // Provides basic drawing methods
+import java.awt.Dimension; // Provides advanced drawing methods
+import java.awt.Graphics; // Smooths the edges of circles
+import java.awt.Graphics2D; // Lets Quit close the game window
+import java.awt.GridLayout; // Lets the panel listen for clicks
+import java.awt.RenderingHints; // Describes a mouse click
+import java.awt.Window; // Creates a resizable list of moves
+import java.awt.event.MouseAdapter; // Describes a list of moves
+import java.awt.event.MouseEvent; // Chooses a random CPU move
+import java.awt.image.BufferedImage;
+import java.io.File;
+import java.io.FileNotFoundException;
+import java.io.IOException;
 import java.net.URL;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Scanner;
 import java.util.concurrent.ThreadLocalRandom;
 
 import javax.imageio.ImageIO;
-import javax.swing.Box; // Shows the winner and replay choices
-import javax.swing.BoxLayout; // Makes the gameboard a drawable panel
-import javax.swing.ImageIcon; // Schedules CPU moves on Swing's UI thread
-import javax.swing.JLabel; // Provides the application window.
+import javax.swing.BorderFactory;
+import javax.swing.Box;
+import javax.swing.BoxLayout;
+import javax.swing.ImageIcon;
+import javax.swing.JButton;
+import javax.swing.JDialog;
+import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
-import javax.swing.SwingUtilities;
-import javax.swing.Timer;
+import javax.swing.JScrollPane;
+import javax.swing.JTextArea; // Shows the winner and replay choices
+import javax.swing.SwingUtilities; // Makes the gameboard a drawable panel
+import javax.swing.Timer; // Schedules CPU moves on Swing's UI thread
 
 public class Gameboard extends JPanel {
 
     // These are the two sides in the game
-    private static final Piece human_side = Piece.RED;
-    private static final Piece cpu_side = Piece.BLACK;
+    private static final Piece HUMAN_SIDE = Piece.RED;
+    private static final Piece CPU_SIDE = Piece.BLACK;
 
     // Each value represents a piece and whether it has become a king
     private enum Piece {
         RED,
         RED_KING,
-        PLAYER,
 
         BLACK,
-        BLACK_KING,
-        CPU;
+        BLACK_KING;
 
         // Returns true for either kind of red piece
         boolean is_red() {
@@ -65,7 +77,7 @@ public class Gameboard extends JPanel {
     private final Piece[][] pieces = new Piece[8][8];
 
     // Red is the human player, so Red moves first
-    private Piece turn = human_side;
+    private Piece turn = HUMAN_SIDE;
 
     // Tracks the selected piece; -1 means nothing is selected
     private int selected_row = -1;
@@ -77,8 +89,61 @@ public class Gameboard extends JPanel {
     // True after the game has ended
     private boolean game_over = false;
 
+    // Keeps the current game's move descriptions until the result is saved
+    private final List<String> game_history = new ArrayList<>();
+
+    // Saves completed game records in the app's working directory
+    private static final Path history_file = Path.of("game-history.txt");
+
+    // Pathway to settings.dat 
+    private static final String SETTINGS_FILE = "gameboard/src/main/resources/configuration.dat";
+
+    private static boolean wipe_history = false;
+    private static int cpu_speed = -1; // Controls how quickly the CPU makes its move (in miliseconds)
+    private static int cpu_difficulty = -1; // Controls the aggressiveness of the CPU
+    // (0 for relatively passive, 1 for aggressive)
+
+    // Imputes the contents of the .dat file to the double variables above for future reference
+    public static void read_settings() throws FileNotFoundException {
+        try (Scanner file_whisperer = new Scanner(new File(SETTINGS_FILE))) {
+            file_whisperer.next(); // Skip the field name
+            cpu_speed = Integer.parseInt(file_whisperer.next());
+
+            file_whisperer.next(); // Skip the field name
+            cpu_difficulty = Integer.parseInt(file_whisperer.next());
+
+            file_whisperer.next(); // Skip the field name
+            wipe_history = Boolean.parseBoolean(file_whisperer.next());
+        }
+    }
+
     // Creates the board, sets its size, places pieces, and listens for clicks
     public Gameboard() {
+        try {
+            read_settings();
+        } catch (FileNotFoundException error_of_terror) {
+            JOptionPane.showMessageDialog(null, 
+                "An error occurred while fetching the settings file.");
+            System.exit(1);
+        }
+
+        if (wipe_history) {
+            try {
+                Files.writeString(
+                    history_file,
+                    "",
+                    StandardOpenOption.CREATE,
+                    StandardOpenOption.TRUNCATE_EXISTING
+                );
+            } catch (IOException error) {
+                JOptionPane.showMessageDialog(
+                    null,
+                    "Could not clear game history: " + error.getMessage(),
+                    "History Error",
+                    JOptionPane.ERROR_MESSAGE
+                );
+            }
+        }
 
         setPreferredSize(new Dimension(640, 640));
 
@@ -105,14 +170,16 @@ public class Gameboard extends JPanel {
     private JLabel cpu_label;
 
     private void load_cpu_emotes() {
-        cpu_emotes.put("neutral", load_cpu_emote("CPU_neutral"));
-        cpu_emotes.put("smug", load_cpu_emote("CPU_smug"));
-        cpu_emotes.put("angry", load_cpu_emote("CPU_angry"));
-        cpu_emotes.put("lose", load_cpu_emote("CPU_lose"));
-        cpu_emotes.put("win", load_cpu_emote("CPU_win"));
+        cpu_emotes.put("neutral", prepare_image("CPU_neutral"));
+        cpu_emotes.put("smug", prepare_image("CPU_smug"));
+        cpu_emotes.put("angry", prepare_image("CPU_angry"));
+        cpu_emotes.put("lose", prepare_image("CPU_lose"));
+        cpu_emotes.put("win", prepare_image("CPU_win"));
+        cpu_emotes.put("sigh", prepare_image("CPU_sigh"));
+        cpu_emotes.put("answer", prepare_image("CPU_answer"));
     }
 
-    private ImageIcon load_cpu_emote(String name) {
+    private ImageIcon prepare_image(String name) {
         URL url = Gameboard.class.getResource("/images/" + name + ".png");
 
         if (url == null) {
@@ -144,6 +211,7 @@ public class Gameboard extends JPanel {
                     graphics_2d.dispose();
                 }
             };
+
         } catch (IOException error) {
             throw new RuntimeException("Could not load the CPU mascot image: " + name, error);
         }
@@ -155,6 +223,9 @@ public class Gameboard extends JPanel {
     }
 
     public final JPanel create_whitespace() {
+
+        
+
         JPanel right_panel = new JPanel();
         
         right_panel.setLayout(new BoxLayout(right_panel, BoxLayout.Y_AXIS));
@@ -170,10 +241,10 @@ public class Gameboard extends JPanel {
             May thy piece chip and shatter.
             </html>
             """);
-
+        
         text_label.setAlignmentX(Component.CENTER_ALIGNMENT);
         right_panel.add(text_label);
-
+            
         right_panel.add(Box.createVerticalGlue());
         load_cpu_emotes();
 
@@ -183,9 +254,146 @@ public class Gameboard extends JPanel {
         right_panel.add(cpu_label);
         set_cpu_emote("neutral"); 
 
+        // Arrange the chat and game history buttons side by side
+        JPanel sidebar_buttons = new JPanel(new GridLayout(1, 2, 8, 0));
+        sidebar_buttons.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+        JButton chat_button = new JButton("Chat with CPU");
+        chat_button.addActionListener(event -> open_cpu_chat());
+
+        // Open the viewer for saved and current game records
+        JButton history_button = new JButton("Game History");
+        history_button.addActionListener(event -> show_game_history());
+
+        sidebar_buttons.add(chat_button);
+        sidebar_buttons.add(history_button);
+        right_panel.add(sidebar_buttons);
+        
         return right_panel;
     }
 
+    private void add_chat_exchange(
+            JTextArea chat_history,
+            String question,
+            String answer) {
+        chat_history.append("[You]:\n" + question + "\n");
+
+        Timer timer = new Timer(1000, event -> {
+            chat_history.append("[CPU]:\n" + answer + "\n\n");
+            set_cpu_emote("answer"); 
+            question_asked = false;
+            chat_history.setCaretPosition(chat_history.getDocument().getLength());
+        });
+
+        timer.setRepeats(false);
+        timer.start();
+
+        // chat_history.append("CPU: " + answer + "\n\n");
+        // set_cpu_emote("answer");
+        // chat_history.setCaretPosition(chat_history.getDocument().getLength());
+    }
+
+    private boolean chat_open = false;
+    private boolean question_asked = false;
+
+    private static final String[] OPENING_LINES = {
+        "Ugh, what is it now? Hurry up, we have a game to play.\n",
+        "A question? It's checkers—what could be so hard to understand?\n",
+        "What's your problem?\n"
+    };
+
+    private static final String[] ANSWER_PREFIXES = {
+        "Pay attention so I don't have to repeat myself: ", "I'll say it nice and slow: ", "Listen up! ",
+        "You're hopeless... ", "I can't believe I have to explain this... ", "Seriously? ",
+    };
+
+    private static final String[] ANSWER_SUFFIXES = {
+        " There, was that simple enough for you?", " For your sake, I hope you got all that.", 
+        " If you still don't get it, then you're better off finding something else to do with your time.",
+        " Now, can we get back to the game?",
+    };
+
+    private void open_cpu_chat() {
+        if (chat_open) {
+            return;
+        }
+        chat_open = true;
+        question_asked = false;
+        
+        int rng = ThreadLocalRandom.current().nextInt(0, 3); // 
+
+        JTextArea chat_history = new JTextArea(
+            String.format("[CPU]:\n%s", OPENING_LINES[rng]),
+            9,
+            36
+        );
+
+        set_cpu_emote("sigh");
+
+        chat_history.setEditable(false);
+        chat_history.setLineWrap(true);
+        chat_history.setWrapStyleWord(true);
+
+        JButton move_question = new JButton("How do I move?\n\n");
+        move_question.addActionListener(event -> {
+            if (!question_asked) {
+                question_asked = true;
+                add_chat_exchange(
+                    chat_history,
+                    "How do I move?",
+                    String.format(
+                        "%sMove diagonally forward to an nearby empty square. If you reach the far edge, your piece becomes a king and can move in either direction.%s",
+                        ANSWER_PREFIXES[ThreadLocalRandom.current().nextInt(ANSWER_PREFIXES.length)],
+                        ANSWER_SUFFIXES[ThreadLocalRandom.current().nextInt(ANSWER_SUFFIXES.length)]
+                    )
+                );
+            }
+        });
+
+        JButton capture_question = new JButton("How do captures work?\n\n");
+        capture_question.addActionListener(event -> {
+            if (!question_asked) {
+                question_asked = true;
+                add_chat_exchange(
+                    chat_history,
+                    "How do captures work?",
+                    String.format(
+                        "%sJump over an opponent's piece to capture it. If you can jump again, you must continue capturing until no more jumps are available.%s",
+                        ANSWER_PREFIXES[ThreadLocalRandom.current().nextInt(ANSWER_PREFIXES.length)],
+                        ANSWER_SUFFIXES[ThreadLocalRandom.current().nextInt(ANSWER_SUFFIXES.length)]
+                    )
+                );
+            }
+        });
+
+        JPanel question_panel = new JPanel(new GridLayout(1, 2, 8, 0));
+        question_panel.add(move_question);
+        question_panel.add(capture_question);
+
+        JPanel chat_panel = new JPanel(new BorderLayout(8, 8));
+        chat_panel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+
+        chat_panel.add(new JScrollPane(chat_history), BorderLayout.CENTER);
+        chat_panel.add(question_panel, BorderLayout.SOUTH);
+
+        JDialog chat_window = new JDialog(
+            SwingUtilities.getWindowAncestor(this), // Parent window, which would be the main game window
+            "Chat with CPU"
+        );
+        
+        chat_window.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+        chat_window.setContentPane(chat_panel);
+        chat_window.pack();
+        chat_window.setLocationRelativeTo(this);
+        chat_window.setVisible(true);
+        chat_window.addWindowListener(new java.awt.event.WindowAdapter() { // Fire when the chat window is closed to allow it to be opened again
+            @Override
+            public void windowClosed(java.awt.event.WindowEvent e) {
+                chat_open = false;
+            }
+        });
+    }
+    
     private void destroy_piece(int doomed_row, int doomed_col) {
         pieces[doomed_row][doomed_col] = null;
     }
@@ -283,7 +491,7 @@ public class Gameboard extends JPanel {
     // Converts a mouse click into a board square and handles it
     private void handle_click(int x, int y) {
         // Ignore clicks after the game ends or while the CPU is moving
-        if (game_over || turn != human_side) {
+        if (game_over || turn != HUMAN_SIDE) {
             return;
         }
 
@@ -338,6 +546,9 @@ public class Gameboard extends JPanel {
     private boolean belongs_to_turn(Piece piece) {
         return piece.is_red() == turn.is_red();
     }
+    
+    
+
 
     // Validates and performs a move, including captures and king promotion
     private void move_selected_piece(int to_row, int to_col) {
@@ -348,6 +559,22 @@ public class Gameboard extends JPanel {
         Piece moving_piece = pieces[selected_row][selected_col];
         int row_distance = to_row - selected_row; // Returns how many rows the destination is away from the current piece
         boolean is_capture = Math.abs(row_distance) == 2;
+
+        // Record each legal move using board coordinates from 1 to 8
+        String moving_side = moving_piece.is_red() ? "Red" : "CPU";
+        // Mark captures in the history entry
+        String move_type = is_capture ? " (capture)" : "";
+
+        // Store the side, starting square, destination, and whether it captured
+        game_history.add(String.format(
+            "%s: (%d, %d) -> (%d, %d)%s",
+            moving_side,
+            selected_row + 1,
+            selected_col + 1,
+            to_row + 1,
+            to_col + 1,
+            move_type
+        ));
 
         // Move the piece and empty its old square
         pieces[to_row][to_col] = moving_piece;
@@ -382,6 +609,11 @@ public class Gameboard extends JPanel {
         int red_count = remaining_pieces.get("red");
         int black_count = remaining_pieces.get("black");
 
+        // Update the CPU's emote based on the piece counts
+
+        // If the CPU has at least 2 more pieces than the player, it becomes smug
+        // If the player has at least 2 more pieces than the CPU, it becomes angry
+        
         if (red_count > black_count && red_count - black_count >= 2) {
             set_cpu_emote("angry");
         } else if (red_count < black_count && black_count - red_count >= 2) {
@@ -417,44 +649,69 @@ public class Gameboard extends JPanel {
             }
         }
 
-        final HashMap<String, Integer> counts = new HashMap<>(); // Initialize a dictionary to store the counts of red and black pieces
-        counts.put("red", red_count); // Store the count of remaining red pieces in the dictionary with the key "red"
+        final HashMap<String, Integer> counts = new HashMap<>(); // Initialize a dictionary to store the counts 
+        // of red and black pieces
+        counts.put("red", red_count); // Store the count of remaining red pieces in the dictionary 
+        // with the key "red"
 
         counts.put("black", black_count); // Vice versa
         return counts;
+    }
+    
+    private boolean is_place_occupied(int row, int col) {
+        return pieces[row][col] != null;
     }
 
     // Chooses and performs one random legal move for the CPU
     private void make_cpu_move() {
         // Do nothing if the game ended or it is not the CPU's turn
-        if (game_over || turn != cpu_side) {
+        if (game_over || turn != CPU_SIDE) {
             return;
         }
 
         // Get all legal moves the CPU can make
-        List<Move> moves = get_legal_moves(cpu_side);
+        List<Move> moves = get_legal_moves(CPU_SIDE);
 
         // If the CPU has no moves, Red wins
         if (moves.isEmpty()) {
             show_game_over(
-                false, "Red wins! The CPU has no legal moves");
+                false,
+                "Red wins! The CPU has no legal moves"
+            );
             return;
         }
 
-        // Pick one move at random from the legal move list
+        // Keep only jump moves when the CPU can capture
+        List<Move> capture_moves = new ArrayList<>();
+
+        for (Move possible_move : moves) {
+            int row_distance =
+                    possible_move.to_row() - possible_move.from_row();
+
+            if (Math.abs(row_distance) == 2) {
+                capture_moves.add(possible_move);
+            }
+        }
+
+        // Use a capture if one is available and the CPU difficulty is set to aggressive
+        if (!capture_moves.isEmpty() && cpu_difficulty == 1) {
+            moves = capture_moves;
+        }
+
+        // Pick one move at random from the available moves
         int random_index = ThreadLocalRandom.current().nextInt(moves.size());
         Move move = moves.get(random_index);
 
-        // Use the same move method as the human player
+        // Select the CPU's piece and show its highlight
         selected_row = move.from_row();
         selected_col = move.from_col();
         repaint();
 
         // Wait, move, then check whether the CPU must continue jumping
-        Timer cpu_move_timer = new Timer(1000, event -> {
+        Timer cpu_move_timer = new Timer(cpu_speed, event -> {
             move_selected_piece(move.to_row(), move.to_col());
 
-            if (!game_over && turn == cpu_side && must_continue_jump) {
+            if (!game_over && turn == CPU_SIDE && must_continue_jump) {
                 make_cpu_move();
             }
         });
@@ -466,6 +723,8 @@ public class Gameboard extends JPanel {
     // Shows a win dialog with Play Again and Quit choices
     private void show_game_over(boolean cpu_win, String message) {
         game_over = true;
+        // Save the completed game's moves and result before showing the dialog
+        save_game_history(message);
         set_cpu_emote(cpu_win ? "win" : "lose");
 
         Object[] options = {"Play Again", "Quit"};
@@ -488,6 +747,97 @@ public class Gameboard extends JPanel {
                 window.dispose();
             }
         }
+    }
+
+    // Saves this completed game's moves and result to a text file
+    private void save_game_history(String result) {
+        // Build one record containing the end time, moves, and result
+        StringBuilder saved_game = new StringBuilder();
+        saved_game.append("Game ended: ")
+                .append(LocalDateTime.now())
+                .append("\n");
+
+        if (game_history.isEmpty()) {
+            // Handle a game that ended before either side moved
+            saved_game.append("No moves recorded\n");
+        } else {
+            for (String move : game_history) {
+                saved_game.append(move).append("\n");
+            }
+        }
+
+        saved_game.append("Result: ")
+                .append(result)
+                .append("\n\n");
+
+        // Create the file if needed and add this game after older records
+        try {
+            Files.writeString(
+                history_file,
+                saved_game.toString(),
+                StandardOpenOption.CREATE,
+                StandardOpenOption.APPEND
+            );
+        } catch (IOException error) {
+            // Tell the player if the history could not be saved
+            JOptionPane.showMessageDialog(
+                this,
+                "Could not save game history: " + error.getMessage(),
+                "History Save Error",
+                JOptionPane.ERROR_MESSAGE
+            );
+        }
+    }
+
+    // Displays saved games and the current game's moves
+    private void show_game_history() {
+        StringBuilder history_text = new StringBuilder();
+
+        // Read completed games from the history file when it exists
+        try {
+            if (Files.exists(history_file)) {
+                history_text.append(Files.readString(history_file));
+            }
+        } catch (IOException error) {
+            // Show a message if the saved history could not be read
+            JOptionPane.showMessageDialog(
+                this,
+                "Could not read game history: " + error.getMessage(),
+                "History Error",
+                JOptionPane.ERROR_MESSAGE
+            );
+            return;
+        }
+
+        // Include moves from the game that is still in progress
+        if (!game_over && !game_history.isEmpty()) {
+            if (history_text.length() > 0) {
+                history_text.append("\n");
+            }
+            history_text.append("Current game so far:\n");
+            for (String move : game_history) {
+                history_text.append(move).append("\n");
+            }
+        }
+
+        // Show a friendly message when there are no saved or current moves
+        if (history_text.length() == 0) {
+            history_text.append("No game history yet");
+        }
+
+        // Display the history in a scrollable area that the player cannot edit
+        JTextArea history_area = new JTextArea(history_text.toString(), 20, 45);
+        history_area.setEditable(false);
+        history_area.setLineWrap(true);
+        history_area.setWrapStyleWord(true);
+
+        JOptionPane.showMessageDialog(
+            this,
+            new JScrollPane(history_area),
+            "Game History",
+            JOptionPane.INFORMATION_MESSAGE
+        );
+        
     }
 
     // Counts pieces and shows the winner when a side runs out
@@ -526,6 +876,8 @@ public class Gameboard extends JPanel {
     private void reset_board() {
         // Clear every square so no old pieces remain
         set_cpu_emote("neutral");
+        // Start the replay with a new move list
+        game_history.clear();
 
         for (int row = 0; row < 8; row++) {
             for (int col = 0; col < 8; col++) {
@@ -544,7 +896,7 @@ public class Gameboard extends JPanel {
         }
 
         // Reset the game so Red, the human player, goes first again
-        turn = human_side;
+        turn = HUMAN_SIDE;
         selected_row = -1;
         selected_col = -1;
         must_continue_jump = false;
@@ -695,12 +1047,12 @@ public class Gameboard extends JPanel {
         selected_col = -1;
 
         // Switch between the human player and the CPU
-        turn = turn == human_side ? cpu_side : human_side;
+        turn = turn == HUMAN_SIDE ? CPU_SIDE : HUMAN_SIDE;
 
         // Check whether the next player has any legal moves
         List<Move> next_moves = get_legal_moves(turn);
         if (next_moves.isEmpty()) {
-            if (turn == human_side) {
+            if (turn == HUMAN_SIDE) {
                 show_game_over(true, "CPU wins! Red has no legal moves");
             } else {
                 show_game_over(false, "Red wins! The CPU has no legal moves");
@@ -709,7 +1061,7 @@ public class Gameboard extends JPanel {
         }
 
         // Queue the CPU's move after the current click finishes processing
-        if (!game_over && turn == cpu_side) {
+        if (!game_over && turn == CPU_SIDE) {
             SwingUtilities.invokeLater(this::make_cpu_move);
         }
     }
