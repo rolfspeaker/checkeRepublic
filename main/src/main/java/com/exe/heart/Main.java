@@ -13,7 +13,7 @@ public class Main {
             JFrame window = new JFrame("CHECKEREPUBLIC"); // Create a window with this title
             window.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE); // Exit when the window closes
 
-            // Create the gameboard and place it in the center area.
+            // Create the gameboard and place it in the center area
 
             JPanel content = new JPanel(new BorderLayout());
             Gameboard gameboard = new Gameboard();
@@ -21,8 +21,8 @@ public class Main {
             content.add(gameboard, BorderLayout.CENTER);
             content.add(gameboard.create_whitespace(), BorderLayout.EAST);
 
-            window.setContentPane(content);
-            window.pack();
+            window.setContentPane(content); // Makes content the app window's main area
+            window.pack(); // Sizes the window so components fit onscreen and aren't clipped
 
             window.setLocationRelativeTo(null); // Center the window on the screen
             window.setVisible(true); // Show the finished window

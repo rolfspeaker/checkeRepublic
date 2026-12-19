@@ -68,7 +68,6 @@ public class Gameboard extends JPanel {
         }
 
     }
-
   
     // Stores the starting and destination squares for one move
     private record Move(int from_row, int from_col, int to_row, int to_col) {}
@@ -97,9 +96,9 @@ public class Gameboard extends JPanel {
 
     // Pathway to settings.dat 
     private static final String SETTINGS_FILE = "gameboard/src/main/resources/configuration.dat";
-    private static boolean wipe_history = false;
-    private static int cpu_speed = -1; // Controls how quickly the CPU makes its move (in miliseconds)
-    private static int cpu_difficulty = -1; // Controls the aggressiveness of the CPU
+    private static boolean wipe_history; // Controls whether or not game history is saved after the program is closed
+    private static int cpu_speed; // Controls how quickly the CPU makes its move (in miliseconds)
+    private static int cpu_difficulty; // Controls the aggressiveness of the CPU
     // (0 for relatively passive, 1 for aggressive)
 
     // Imputes the contents of the .dat file to the double variables above for future reference
@@ -122,7 +121,7 @@ public class Gameboard extends JPanel {
             read_settings();
         } catch (FileNotFoundException error_of_terror) {
             JOptionPane.showMessageDialog(null, 
-                "An error occurred while fetching the settings file.");
+                "An error occurred while fetching the settings file: " + error_of_terror.getMessage());
             System.exit(1);
         }
 
@@ -157,7 +156,7 @@ public class Gameboard extends JPanel {
         }
 
         // A click selects a piece or attempts to move the selected piece
-        addMouseListener(new MouseAdapter() {
+        addMouseListener(new MouseAdapter() { // Java class for handling mouse interaction
             @Override
             public void mousePressed(MouseEvent event) {
                 handle_click(event.getX(), event.getY());
